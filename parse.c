@@ -1,35 +1,6 @@
-#include <ctype.h>
-#include <stdarg.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "9cc.h"
 
-// token kind
-
-typedef enum {
-  TK_RESERVED,
-  TK_NUM,
-  TK_EOF,
-} TokenKind;
-
-// token type
-typedef struct Token Token;
-struct Token {
-  TokenKind kind;
-  Token *next;
-  int val;
-  char *str;
-  int len;
-};
-
-// input program
-char *user_input;
-
-// current token
-Token *token;
-
-// function for rporting errors
+// function for reporting errors
 void error(char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -51,24 +22,30 @@ void error_at(char *loc, char *fmt, ...) {
   exit(1);
 }
 
+// consumes the current token if it matches `op`
 bool consume(char *op) {
   if (token->kind != TK_RESERVED || strlen(op) != token->len ||
-      memcmp(token->str, op, token->len))
+      memcmp(token->str, op, token->len)) {
     return false;
+  }
   token = token->next;
   return true;
 }
 
+// ensure that the current token is `op`
 void expect(char *op) {
   if (token->kind != TK_RESERVED || strlen(op) != token->len ||
-      memcmp(token->str, op, token->len))
+      memcmp(token->str, op, token->len)) {
     error_at(token->str, "expected \"%s\"", op);
+  }
   token = token->next;
 }
 
+// ensure that the current token is TK_NUM
 int expect_number() {
-  if (token->kind != TK_NUM)
+  if (token->kind != TK_NUM) {
     error_at(token->str, "expected a number");
+  }
   int val = token->val;
   token = token->next;
   return val;
@@ -76,6 +53,7 @@ int expect_number() {
 
 bool at_eof() { return token->kind == TK_EOF; }
 
+// create a new token and add it as the next token of `cur`
 Token *new_token(TokenKind kind, Token *cur, char *str, int len) {
   Token *tok = calloc(1, sizeof(Token));
   tok->kind = kind;
@@ -121,30 +99,9 @@ Token *tokenize() {
 
     error_at(p, "expected a number");
   }
-
   new_token(TK_EOF, cur, p, 0);
   return head.next;
 }
-
-typedef enum {
-  ND_ADD,
-  ND_SUB,
-  ND_MUL,
-  ND_DIV,
-  ND_EQ,
-  ND_NE,
-  ND_LT,
-  ND_LE,
-  ND_NUM,
-} NodeKind;
-
-typedef struct Node Node;
-struct Node {
-  NodeKind kind;
-  Node *lhs;
-  Node *rhs;
-  int val;
-};
 
 Node *new_node(NodeKind kind) {
   Node *node = calloc(1, sizeof(Node));
@@ -181,17 +138,17 @@ Node *equality() {
   Node *node = relational();
 
   for (;;) {
-    if (consume("=="))
+    if (consume("==")) {
       node = new_binary(ND_EQ, node, relational());
-    else if (consume("!="))
+    } else if (consume("!=")) {
       node = new_binary(ND_NE, node, relational());
-    else
+    } else {
       return node;
+    }
   }
 }
 
 // relational = add("<" add | "<=" add | ">" add | ">=" add)*
-
 Node *relational() {
   Node *node = add();
   for (;;) {
@@ -213,12 +170,13 @@ Node *relational() {
 Node *add() {
   Node *node = mul();
   for (;;) {
-    if (consume("+"))
+    if (consume("+")) {
       node = new_binary(ND_ADD, node, mul());
-    else if (consume("-"))
+    } else if (consume("-")) {
       node = new_binary(ND_SUB, node, mul());
-    else
+    } else {
       return node;
+    }
   }
 }
 
@@ -227,21 +185,24 @@ Node *mul() {
   Node *node = unary();
 
   for (;;) {
-    if (consume("*"))
+    if (consume("*")) {
       node = new_binary(ND_MUL, node, unary());
-    else if (consume("/"))
+    } else if (consume("/")) {
       node = new_binary(ND_DIV, node, unary());
-    else
+    } else {
       return node;
+    }
   }
 }
 
 // unary = ("+" | "-")? unary
 Node *unary() {
-  if (consume("+"))
+  if (consume("+")) {
     return unary();
-  if (consume("-"))
+  }
+  if (consume("-")) {
     return new_binary(ND_SUB, new_num(0), unary());
+  }
   return primary();
 }
 
@@ -253,77 +214,4 @@ Node *primary() {
     return node;
   }
   return new_num(expect_number());
-}
-
-void gen(Node *node) {
-  if (node->kind == ND_NUM) {
-    printf("  push %d\n", node->val);
-    return;
-  }
-
-  gen(node->lhs);
-  gen(node->rhs);
-
-  printf("  pop rdi\n");
-  printf("  pop rax\n");
-
-  switch (node->kind) {
-  case ND_ADD:
-    printf("  add rax, rdi\n");
-    break;
-  case ND_SUB:
-    printf("  sub rax, rdi\n");
-    break;
-  case ND_MUL:
-    printf("  imul rax, rdi\n");
-    break;
-  case ND_DIV:
-    printf("  cqo\n");
-    printf("  idiv rdi\n");
-    break;
-  case ND_EQ:
-    printf("  cmp rax, rdi\n");
-    printf("  sete al\n");
-    printf("  movzb rax, al\n");
-    break;
-  case ND_NE:
-    printf("  cmp rax, rdi\n");
-    printf("  setne al\n");
-    printf("  movzb rax, al\n");
-    break;
-  case ND_LT:
-    printf("  cmp rax, rdi\n");
-    printf("  setl al\n");
-    printf("  movzb rax, al\n");
-    break;
-  case ND_LE:
-    printf("  cmp rax, rdi\n");
-    printf("  setle al\n");
-    printf("  movzb rax, al\n");
-    break;
-  }
-
-  printf("  push rax\n");
-}
-
-int main(int argc, char **argv) {
-  if (argc != 2) {
-    fprintf(stderr, "the number of arguments is not correct\n");
-    return 1;
-  }
-
-  user_input = argv[1];
-  token = tokenize(user_input);
-  Node *node = expr();
-
-  printf(".intel_syntax noprefix\n");
-  printf(".global main\n");
-  printf("main:\n");
-
-  gen(node);
-
-  printf("  pop rax\n");
-  printf("  ret\n");
-
-  return 0;
 }
